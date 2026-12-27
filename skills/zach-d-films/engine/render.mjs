@@ -35,7 +35,8 @@ if (!server.listening) await new Promise((ok, fail) => { server.once('listening'
 const port = server.address().port;
 
 const QUALITY = process.env.QUALITY || 'balanced';
-const X264_PRESET = process.env.X264_PRESET || (QUALITY === 'draft' ? 'ultrafast' : 'veryfast');
+const X264_PRESET = process.env.X264_PRESET || (QUALITY === 'draft' || QUALITY === 'turbo' ? 'ultrafast' : 'veryfast');
+const GRADE = process.env.GRADE || 'none';
 const GL_ARGS = process.env.GL === 'hardware'
   ? ['--enable-gpu']
   : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
@@ -62,13 +63,14 @@ const launchBrowser = () => {
 };
 
 const [mode, a, b, c, d] = process.argv.slice(2);
+const pageQ = QUALITY === 'turbo' ? 'draft' : QUALITY;
 
 if (mode === 'stills') {
   const browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 720, height: 1280 } });
   page.on('console', m => { if (m.type() === 'error') console.log('[page]', m.text()); });
   page.on('pageerror', e => console.log('[pageerror]', e.message));
-  await page.goto(`http://127.0.0.1:${port}/index.html?render=1&quality=${QUALITY}`);
+  await page.goto(`http://127.0.0.1:${port}/index.html?render=1&quality=${pageQ}`);
   await page.waitForFunction(() => window.renderAt && window.ready);
   await page.evaluate(() => window.ready);
   fs.mkdirSync(b, { recursive: true });
@@ -80,47 +82,59 @@ if (mode === 'stills') {
   }
   await browser.close();
 } else {
-  const fps = Number(b || 30);
-  // Probe DURATION once quickly
+  const outFps = Number(b || 30);
+  const renderFps = Math.min(outFps, Number(process.env.RENDER_FPS || (QUALITY === 'turbo' ? 15 : outFps)));
   const probeBrowser = await launchBrowser();
   const probePage = await probeBrowser.newPage({ viewport: { width: 720, height: 1280 } });
-  await probePage.goto(`http://127.0.0.1:${port}/index.html?render=1&quality=${QUALITY}`);
+  await probePage.goto(`http://127.0.0.1:${port}/index.html?render=1&quality=${pageQ}`);
   await probePage.waitForFunction(() => window.DURATION != null);
   const dur = await probePage.evaluate(() => window.DURATION);
   await probeBrowser.close();
 
   const from = Number(c || 0), to = Math.min(Number(d || dur), dur);
-  const n0 = Math.round(from * fps), n1 = Math.floor(to * fps);
+  const n0 = Math.round(from * renderFps), n1 = Math.floor(to * renderFps);
   const totalFrames = Math.max(1, n1 - n0);
   const cpuCores = Math.max(1, os.cpus().length);
   const reqWorkers = Number(process.env.WORKERS || 0);
-  const workers = reqWorkers > 0 ? Math.min(reqWorkers, totalFrames) : (totalFrames < 16 ? 1 : Math.min(cpuCores, 8));
+  const idealSwift = Math.max(1, Math.min(Math.floor(cpuCores / 2), 4));
+  const workers = reqWorkers > 0 ? Math.min(reqWorkers, totalFrames) : (totalFrames < 12 ? 1 : idealSwift);
   const ffThreads = Math.max(1, Math.floor(cpuCores / workers));
   const T0 = Date.now();
   let done = 0;
-  console.log(`[zach-cpu] ${totalFrames} frames @ ${fps}fps | workers=${workers} | quality=${QUALITY} | x264=${X264_PRESET}`);
+  console.log(`[zach-cpu] ${totalFrames} cap-frames (${renderFps}->${outFps}fps) | workers=${workers} | quality=${QUALITY} | grade=${GRADE}`);
 
   async function runChunk(sFrame, eFrame, outFile) {
     const browser = await launchBrowser();
     try {
       const page = await browser.newPage({ viewport: { width: 720, height: 1280 } });
-      await page.goto(`http://127.0.0.1:${port}/index.html?render=1&quality=${QUALITY}`);
+      await page.goto(`http://127.0.0.1:${port}/index.html?render=1&quality=${pageQ}`);
       await page.waitForFunction(() => window.renderAt && window.ready);
       await page.evaluate(() => window.ready);
       const cdp = await page.context().newCDPSession(page);
-      const ff = spawn('ffmpeg', [
-        '-y', '-v', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
-        '-c:v', 'libx264', '-preset', X264_PRESET, '-crf', '18', '-threads', String(ffThreads), '-pix_fmt', 'yuv420p', outFile,
-      ], { stdio: ['pipe', 'inherit', 'inherit'] });
+      const ffArgs = ['-y', '-v', 'error', '-f', 'image2pipe', '-framerate', String(renderFps), '-c:v', 'mjpeg', '-i', '-'];
+      const vf = [];
+      if (renderFps < outFps) vf.push(`framerate=fps=${outFps}:interp_start=0:interp_end=255:scene=8.2`);
+      if (GRADE === 'cinematic') {
+        const pre = vf.length ? `${vf.join(',')},` : '';
+        ffArgs.push(
+          '-filter_complex',
+          `[0:v]${pre}split=2[b][h];[h]lutyuv=y='if(gt(val,185),(val-185)*2.8,0)':u=128:v=128,gblur=sigma=12[bl];[b][bl]blend=all_mode=screen:all_opacity=0.24,eq=contrast=1.05:saturation=1.08,vignette=angle=PI/5.2[vout]`,
+          '-map', '[vout]'
+        );
+      } else if (vf.length) {
+        ffArgs.push('-vf', vf.join(','));
+      }
+      ffArgs.push('-c:v', 'libx264', '-preset', X264_PRESET, '-crf', '18', '-threads', String(ffThreads), '-pix_fmt', 'yuv420p', outFile);
+      const ff = spawn('ffmpeg', ffArgs, { stdio: ['pipe', 'inherit', 'inherit'] });
       for (let n = sFrame; n < eFrame; n++) {
-        await page.evaluate(tt => window.renderAt(tt), n / fps);
+        await page.evaluate(tt => window.renderAt(tt), n / renderFps);
         const { data } = await cdp.send('Page.captureScreenshot', {
-          format: 'jpeg', quality: 92, optimizeForSpeed: true, clip: { x: 0, y: 0, width: 720, height: 1280, scale: 1 },
+          format: 'jpeg', quality: 90, optimizeForSpeed: true, clip: { x: 0, y: 0, width: 720, height: 1280, scale: 1 },
         });
         if (!ff.stdin.write(Buffer.from(data, 'base64'))) await new Promise(r => ff.stdin.once('drain', r));
         done += 1;
-        if (done % fps === 0 || done === totalFrames) {
-          console.log(`frame ${done}/${totalFrames} (${((Date.now() - T0) / done).toFixed(0)} ms/frame eff, ${workers}w)`);
+        if (done % renderFps === 0 || done === totalFrames) {
+          console.log(`frame ${done}/${totalFrames} (${((Date.now() - T0) / done).toFixed(0)} ms/cap-frame eff, ${workers}w)`);
         }
       }
       ff.stdin.end();

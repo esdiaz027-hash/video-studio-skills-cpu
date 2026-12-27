@@ -53,7 +53,7 @@ done
 if [ "$MODE" = "copy" ]; then
   echo "==> Copying shared kit/ into $PARENT_DIR/kit"
   mkdir -p "$PARENT_DIR/kit"
-  for f in package.json setup.sh setup.ps1 anim.py render.mjs words.py; do
+  for f in package.json setup.sh setup.ps1 anim.py render.mjs words.py cpu_upgrade.js; do
     cp -f "$REPO/kit/$f" "$PARENT_DIR/kit/$f"
   done
   KIT_DIR="$PARENT_DIR/kit"

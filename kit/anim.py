@@ -23,9 +23,22 @@ from typing import Any, Callable
 KIT_DIR = Path(__file__).resolve().parent
 
 CPU_PRESETS: dict[str, dict[str, Any]] = {
+    "turbo": {
+        "scale": 0.5,
+        "render_fps": 15,
+        "output_fps": 30,
+        "interp": "blend",
+        "format": "jpeg",
+        "jpeg_quality": 88,
+        "x264_preset": "ultrafast",
+        "crf": 20,
+        "cpu_quality": "draft",
+    },
     "draft": {
         "scale": 0.5,
-        "fps_cap": 15,
+        "render_fps": 15,
+        "output_fps": 15,
+        "interp": "none",
         "format": "jpeg",
         "jpeg_quality": 84,
         "x264_preset": "ultrafast",
@@ -34,7 +47,9 @@ CPU_PRESETS: dict[str, dict[str, Any]] = {
     },
     "balanced": {
         "scale": 0.667,
-        "fps_cap": None,
+        "render_fps": None,
+        "output_fps": None,
+        "interp": "blend",
         "format": "jpeg",
         "jpeg_quality": 92,
         "x264_preset": "veryfast",
@@ -43,7 +58,9 @@ CPU_PRESETS: dict[str, dict[str, Any]] = {
     },
     "final": {
         "scale": 1.0,
-        "fps_cap": None,
+        "render_fps": None,
+        "output_fps": None,
+        "interp": "none",
         "format": "jpeg",
         "jpeg_quality": 96,
         "x264_preset": "fast",
@@ -126,13 +143,31 @@ def build(
         "--fps",
         type=int,
         default=None,
-        help="Frames per second (default: from template or 30; draft preset defaults to 15)",
+        help="Output video FPS (default: from template or 30)",
+    )
+    parser.add_argument(
+        "--render-fps",
+        type=int,
+        default=None,
+        help="Internal WebGL/DOM capture FPS (e.g. 15 -> smoothly interpolated to 30fps for 2x speedup)",
+    )
+    parser.add_argument(
+        "--interp",
+        choices=["none", "dup", "blend"],
+        default=None,
+        help="How to convert --render-fps to --fps in FFmpeg (blend=smooth SIMD, dup=on-twos, none=same fps)",
+    )
+    parser.add_argument(
+        "--grade",
+        choices=["none", "cinematic"],
+        default=os.environ.get("ANIM_GRADE", "none"),
+        help="Optional FFmpeg SIMD post-FX pass (cinematic = soft bloom + filmic contrast + vignette, 100x faster than WebGL EffectComposer)",
     )
     parser.add_argument(
         "--preset",
-        choices=["draft", "balanced", "final"],
+        choices=["turbo", "draft", "balanced", "final"],
         default=os.environ.get("ANIM_PRESET", "balanced"),
-        help="CPU speed/quality preset (default: balanced = 720p internal -> crisp 1080p Lanczos upscale)",
+        help="CPU speed/quality preset (turbo=540p@15fps->1080p@30fps, draft=540p@15fps, balanced=720p->1080p, final=1080p)",
     )
     parser.add_argument(
         "--scale",
@@ -144,7 +179,7 @@ def build(
         "--workers",
         type=int,
         default=None,
-        help="Parallel Chromium render workers (default: auto-detected from CPU core count)",
+        help="Parallel Chromium render workers (default: auto-tuned per 2D/3D engine)",
     )
     parser.add_argument(
         "--format",
@@ -191,12 +226,11 @@ def build(
     dur = float(duration(spec) if callable(duration) else duration)
     raw_html = tpl.read_text(encoding="utf-8")
     width, height, default_fps = _parse_dimensions(raw_html)
-    if args.fps is not None:
-        fps = args.fps
-    elif preset_cfg["fps_cap"] is not None:
-        fps = min(default_fps, int(preset_cfg["fps_cap"]))
-    else:
-        fps = default_fps
+    out_fps = args.fps or preset_cfg["output_fps"] or default_fps
+    render_fps = args.render_fps or preset_cfg["render_fps"] or out_fps
+    render_fps = min(render_fps, out_fps)
+    interp = args.interp or (preset_cfg["interp"] if render_fps < out_fps else "none")
+    fps = out_fps
 
     rendered_html = raw_html.replace("__DURATION__", f"{dur:.4f}").replace(
         "__SPEC__", json.dumps(spec, ensure_ascii=False)
@@ -251,6 +285,9 @@ def build(
             "width": width,
             "height": height,
             "fps": fps,
+            "renderFps": render_fps,
+            "interp": interp,
+            "grade": args.grade,
             "duration": dur,
             "three": three,
             "snaps": snaps,

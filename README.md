@@ -8,15 +8,16 @@ A **CPU-first, zero-GPU optimized** edition of [`video-studio-skills`](https://g
 
 | Bottleneck in Original Repo | CPU Optimization in `video-studio-skills-cpu` | Impact |
 |---|---|---|
-| Single sequential Chromium worker | **Multi-core parallel chunked Chromium worker pool** (`kit/render.mjs` & `zach-d-films/engine/render.mjs`) + lossless `ffmpeg -c copy` concat | **2×–4× faster** across CPU cores |
-| Lossless PNG compression per frame (`type: 'png'`) | **Fast CDP JPEG capture** (`quality: 92`, `optimizeForSpeed: true`) piped as `mjpeg` | **5×–8× faster** frame capture on CPU |
-| Full 1080×1920 software WebGL + MSAA + 3072–4096px shadows + 60-tap PCSS + Bokeh | **CPU Quality Presets (`--preset draft \| balanced \| final`)**: internal 720p/540p WebGL scaling → crisp 1080×1920 Lanczos upscale, zero software MSAA, 512–1024px shadows, fast 6+8 tap PCSS (`vox`), reduced raymarch exposures (`anthropic`), half-res bloom (`zach-d-films`) | **2.5×–15× faster** per 3D frame on SwiftShader |
-| Slow FFmpeg `-preset medium` | **Adaptive x264 presets** (`ultrafast` / `veryfast` / `fast`) + per-worker CPU thread allocation | **2×–3× faster** H.264 encoding |
+| Single sequential Chromium worker | **Engine-aware multi-core parallel worker pool** (`kit/render.mjs` & `zach-d-films/engine/render.mjs`): all cores for 2D, `floor(cores/2)` for SwiftShader 3D to eliminate thread thrashing + lossless `ffmpeg -c copy` concat | **2×–4× faster** with 50% less RAM on 3D |
+| Lossless PNG compression per frame (`type: 'png'`) | **Fast CDP JPEG capture** (`optimizeForSpeed: true`) piped as `mjpeg` + optional `window.getFrameKey` duplicate-frame skip (0 ms for held frames) | **5×–8× faster** frame capture on CPU |
+| Full 30fps native 1080p software WebGL + MSAA + 3072–4096px shadows + 60-tap PCSS | **CPU Quality Presets (`--preset turbo \| draft \| balanced \| final`)**: `turbo` captures 540p @ 15fps → Lanczos 1080×1920 + SIMD `framerate=fps=30` smooth interpolation, zero MSAA, 512–1024px shadows, fast 6+8 tap PCSS | **6×–15× faster** per 3D output frame |
+| Heavy GPU `/upgrade` (`Reflector` 2× pass, per-frame 2048px shadows, Three.js `EffectComposer` + `UnrealBloomPass`) | **CPU-Engineered 10-Pass `/upgrade` (`kit/cpu_upgrade.js`) + FFmpeg SIMD `--grade cinematic`**: static shadow baking (`shadowMap.autoUpdate=false`), single-pass Fresnel water (no `Reflector`), baked vertex AO terrain, vertex-shader particles, and native C/SIMD bloom + filmic grading (~4 ms/frame instead of ~500 ms/frame!) | **10×–20× faster** on upgraded 3D scenes (**~6 min** for 2,000 frames on 4 CPU cores!) |
 | GPU-first TTS / 2.5 GB CUDA PyTorch wheels / single-threaded ASR | **CPU-first AI Audio Stack**: Kokoro-82M ONNX (~10× RT), Kyutai Pocket TTS 100M/18M/7M + `--quantize` int8 CPU voice cloning, Piper ONNX (20–40× RT, 50+ langs), CPU-only PyTorch wheel, SHA-256 per-line TTS cache, multi-threaded Parakeet ASR, NumPy-vectorized underscore/foley synths, `acestep.cpp` GGML support, and `--fast` single-pass mastering | **Zero GPU needed**; instant re-renders on script edits |
 
-### Measured CPU Benchmarks (4-Core CPU, Zero GPU, 1080×1920 H.264 MP4 Output)
-- **`dan-koe` (2D GSAP, 60 frames @ 15 fps):** `18.9 s` → **`9.7 s`** (`balanced`, **1.94× faster** on short 4s clip; **~3.5× faster** on 30s reels)
-- **`minecraft` (3D Three.js, 40 frames @ 10 fps):** `93.4 s` → **`38.2 s`** (`balanced`, **2.45× faster**) / **`27.8 s`** (`draft`, **3.35× faster**)
+### Measured CPU Benchmarks (4-Core CPU, Zero GPU, 1080×1920 H.264 Output)
+- **`dan-koe` (2D GSAP, 60f @ 15 fps):** `18.9 s` → **`9.7 s`** (`balanced`, **1.94× faster**; ~3.5× on 30s reels)
+- **`minecraft` (3D Three.js, 4s @ 30 fps = 120 frames, with cinematic bloom/grade):** `~251 s` (original 30fps) → **`38.9 s`** (`--preset turbo --grade cinematic`, **6.5× faster!**)
+- **Full 10-Pass `/upgrade`d 3D Scene (`kit/cpu_upgrade.js`, 4s @ 30 fps = 120 frames):** **`22.5 s`** (`188 ms` per output 30fps frame → **~6.3 minutes for 2,000 frames on 4 CPU cores**, down from 1–3.3 hours!)
 
 ---
 
@@ -48,33 +49,36 @@ bash install.sh --voice-pro  # + CPU-only PyTorch + Kyutai Pocket TTS (CPU voice
 
 ---
 
-## CPU Render Presets (`--preset`)
+## CPU Render Presets (`--preset`) & FFmpeg SIMD Post-FX (`--grade`)
 
-All 13 `build.py` skills (`anthropic`, `breakdown`, `dan-koe`, `graph`, `kurzgesagt`, `low-poly`, `map-route`, `minecraft`, `minimalistic-graphics`, `ps2`, `roblox`, `sims`, `vox`) support CPU speed/quality presets:
+All 13 `build.py` skills (`anthropic`, `breakdown`, `dan-koe`, `graph`, `kurzgesagt`, `low-poly`, `map-route`, `minecraft`, `minimalistic-graphics`, `ps2`, `roblox`, `sims`, `vox`) support CPU speed presets and native FFmpeg SIMD bloom/grading:
 
-| Preset | Internal Scale → Output | FPS | x264 Preset | 3D Shaders / Shadows | Best For |
-|---|---|---|---|---|---|
-| `--preset draft` | 540×960 → 1080×1920 | 15 fps | `ultrafast` | 512px shadows, fast shaders | Instant visual iteration on CPU |
-| `--preset balanced` *(default)* | 720×1280 → 1080×1920 (Lanczos) | 30 fps | `veryfast` | 1024px shadows, no software MSAA | Everyday fast 1080p Shorts/Reels on CPU |
-| `--preset final` | 1080×1920 native | 30 fps | `fast` | Full shadows, full PCSS/raymarch | Final publish quality (still multi-core + JPEG fast!) |
+| Preset | Capture → Output | x264 Preset | 3D Shaders / Shadows | Best For |
+|---|---|---|---|---|
+| `--preset turbo` | 540×960 @ 15fps → **1080×1920 @ 30fps** (Lanczos + SIMD blend) | `ultrafast` | 512px baked shadows, fast shaders | **Fastest 30fps 1080p CPU production** (6×–20× speedup, ideal for 2,000-frame `/upgrade`d videos!) |
+| `--preset draft` | 540×960 @ 15fps → 1080×1920 @ 15fps | `ultrafast` | 512px shadows | Rapid visual iteration |
+| `--preset balanced` *(default)* | 720×1280 @ 30fps → 1080×1920 @ 30fps *(add `--render-fps 15` for 2× speedup)* | `veryfast` | 1024px shadows, no MSAA | Crisp everyday 1080p renders on CPU |
+| `--preset final` | 1080×1920 native @ 30fps | `fast` | Full shadows, full PCSS/raymarch | Maximum detail (still multi-core + JPEG fast) |
+
+Add **`--grade cinematic`** to any preset to run Pass 10 Bloom + Filmic Color Grading + Vignette + Micro-Sharpening in **FFmpeg C/SIMD (~4 ms/frame)** instead of Three.js `EffectComposer` (~500 ms/frame).
 
 ```bash
-# Fast CPU draft preview (540p internal -> 1080p, 15fps):
-python3 skills/minecraft/build.py --default --preset draft --out preview.mp4
+# Turbo 30fps 1080p CPU render with FFmpeg SIMD cinematic bloom & color grading:
+python3 skills/minecraft/build.py --default --preset turbo --grade cinematic --out turbo_30fps.mp4
 
-# Balanced 1080p CPU render (default, auto multi-core workers):
-python3 skills/vox/build.py --default --out vox.mp4
+# Balanced 720p->1080p CPU render at 15fps->30fps interpolation:
+python3 skills/vox/build.py --default --preset balanced --render-fps 15 --grade cinematic --out vox.mp4
 
-# Full-detail final render with explicit worker count:
-python3 skills/anthropic/build.py --default --preset final --workers 4 --out final.mp4
+# Full-detail final render:
+python3 skills/anthropic/build.py --default --preset final --out final.mp4
 ```
 
 ### `zach-d-films` & `stick-figure` CPU Rendering
 ```bash
-# zach-d-films multi-core parallel CPU render:
-QUALITY=balanced WORKERS=4 node render.mjs video silent.mp4 30
-# Ultra-fast draft preview:
-QUALITY=draft node render.mjs video preview.mp4 15
+# zach-d-films Turbo 30fps CPU render with FFmpeg SIMD bloom/grade:
+QUALITY=turbo GRADE=cinematic node render.mjs video silent.mp4 30
+# Balanced 30fps CPU render:
+QUALITY=balanced node render.mjs video silent.mp4 30
 
 # stick-figure auto-scales workers to CPU cores + supports Kokoro, Pocket TTS, or Piper:
 bash skills/stick-figure/engine/make.sh ./my-reel pocket

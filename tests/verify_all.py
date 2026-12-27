@@ -135,7 +135,7 @@ def verify_syntax() -> None:
     for pf in py_files:
         py_compile.compile(str(pf), doraise=True)
 
-    js_files = [KIT_DIR / "render.mjs"] + [
+    js_files = [KIT_DIR / "render.mjs", KIT_DIR / "cpu_upgrade.js"] + [
         p for p in SKILLS_DIR.rglob("*")
         if p.suffix in {".js", ".mjs"} and "node_modules" not in p.parts
     ]

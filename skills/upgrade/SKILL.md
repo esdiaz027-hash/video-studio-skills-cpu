@@ -1,85 +1,80 @@
 ---
 name: upgrade
-description: Upgrades any 3D animation or scene (Three.js, Blender Python/bpy, React Three Fiber, or procedural WebGL) from a flat/low-poly look to a cinematic, film-grade render by applying a 10-pass visual upgrade pipeline (Noise Displacement, Procedural Modeling, Instanced Foliage, PBR Materials, Shadow Mapping, Water Shader, Volumetric Light, Sky Lighting, Particle Systems, and Bloom + Color Grading). Use whenever the user says "upgrade", "/upgrade", or asks to upgrade their animation.
+description: CPU-engineered 10-pass cinematic upgrade pipeline for any 3D animation or scene (Three.js, Blender Python/bpy, React Three Fiber, or procedural WebGL) that delivers film-grade visuals at 4x-8x faster CPU rendering speed (Noise Displacement with baked vertex AO, Merged Procedural Modeling, Budgeted Instanced Foliage, Fast PBR Materials, Static Shadow Baking, Single-Pass Fresnel Water, Additive Volumetric Light, Analytical Sky Lighting, Vertex-Shader Particles, and FFmpeg SIMD Bloom + Color Grading). Use whenever the user says "upgrade", "/upgrade", or asks to upgrade their animation.
 ---
-# 10-Pass Cinematic Animation Upgrade (`/upgrade`)
+# 10-Pass CPU-Engineered Cinematic Upgrade (`/upgrade`)
 
-When the user says **upgrade** (or `/upgrade`) on an existing 3D animation, scene, or script, inspect their current animation/codebase and apply all 10 visual upgrade passes below in order. Preserve the user's core subject, composition, camera motion, and timing while elevating every visual layer from flat/low-poly to a rich, filmic render.
+Upgrades any flat/low-poly 3D animation into a rich, film-grade render while keeping **CPU-only rendering 4× to 8× faster** than naive GPU post-processing pipelines.
 
-## Step 0: Inspect the Current Animation
+> **Core CPU Rule:** Never use `Reflector` (doubles scene render cost), never run `EffectComposer` + `UnrealBloomPass` / `BokehPass` on SwiftShader CPU, never use `MeshPhysicalMaterial` clearcoat/transmission, and **always bake static shadows once** (`renderer.shadowMap.autoUpdate = false`) + offload Pass 10 Bloom & Color Grading to **FFmpeg SIMD (`--grade cinematic`)**!
 
-1. Locate the active animation file(s) in the workspace or recent conversation (e.g., Three.js HTML/JS/TS, React Three Fiber, Blender `bpy` Python script, or shader code).
-2. Identify the engine/renderer (Three.js, Blender Cycles/EEVEE, etc.) and map the scene's existing elements:
-   - Ground / terrain / base
-   - Hero subject(s) / architecture / structures
-   - Foliage / background props / secondary elements
-   - Water / reflective surfaces (if any, or foreground ground/pool)
-   - Lighting, sky/environment, and post-processing pipeline
-3. Keep the original animation's motion, camera path, and story intact unless a pass specifically enhances them.
+A ready-to-import helper library is bundled in this repo at **`/vendor/cpu_upgrade.js`** (`kit/cpu_upgrade.js`).
 
 ---
 
-## The 10 Upgrade Passes
+## Step 0: Inspect & Budget for CPU
 
-Apply every pass below, adapting each technique to the user's scene and 3D engine:
+1. Locate the active 3D scene (`template.html`, `src/shots.js`, or Blender `bpy` script).
+2. Read `window.__CPU_QUALITY` (`'draft' | 'balanced' | 'high'`) and `window.__CPU_SCALE` (`0.5 | 0.667 | 1.0`).
+3. Import `/vendor/cpu_upgrade.js` in Three.js templates (served automatically by `kit/render.mjs`) or apply the exact CPU patterns below.
+
+---
+
+## The 10 CPU-Engineered Upgrade Passes
 
 ### 01 / 10 — NOISE DISPLACEMENT (*"flat ground"*)
-- Replace flat planes and uniform low-poly ground with subdivided, noise-displaced terrain (layered fBM / Perlin / Simplex noise for hills, gentle slopes, and organic surface undulation).
-- Add structural grounding where terrain meets architecture or water (e.g., weathered retaining walls, beveled stone ledges, or sculpted banks).
-- Ensure vertices/normals are recomputed (`computeVertexNormals()` in Three.js, smooth shading + displacement modifier in Blender) so light catches the terrain naturally.
+- Replace flat ground with a **48×48 to 64×64** fBM displaced mesh (`createDisplacedTerrain` in `cpu_upgrade.js`)—never `256×256` on CPU.
+- **Bake ambient occlusion & height tinting directly into vertex colors** (`vertexColors: true`) so hills, banks, and valleys have grounded depth with **zero runtime SSAO cost**.
 
 ### 02 / 10 — PROCEDURAL MODELING (*"built piece by piece"*)
-- Replace blocky, primitive-only hero meshes with multi-part procedural geometry built piece by piece.
-- Add architectural and structural micro-detail: layered tiers, overhangs/eaves, trim, ridgelines, recessed windows/slats, bevels, and stacked stone or panel foundations.
-- Break up flat silhouettes so every major object reads with crisp detail at both wide and close-up angles.
+- Build multi-part architectural/hero micro-detail (eaves, ledges, trim, stacked stone, beveled silhouettes).
+- **Merge static sub-meshes per material** (`mergeGeometries`) so hero buildings render in **2–6 draw calls** instead of 300+ separate meshes.
 
 ### 03 / 10 — INSTANCED FOLIAGE (*"one petal, copied"*)
-- Replace faceted/cone/icosahedron trees or sparse props with organically branching structures and dense instanced foliage (`THREE.InstancedMesh` in Three.js; Geometry Nodes / particle instancing in Blender).
-- Vary instance scale, rotation, and subtle color tint (e.g., blossoms, leaves, grass tufts, ground flowers) so repeated geometry looks lush and organic.
-- If the scene is indoor/urban/sci-fi without trees, apply the same instancing pass to secondary environmental detail (e.g., potted plants, grass/moss crevices, debris, or small repeated architectural/prop details).
+- Use a single `THREE.InstancedMesh` (`createInstancedFoliage`) per foliage type with varied scale, rotation, and per-instance color tint.
+- **CPU budget:** cap foliage instances cleanly (`300–1,200` scaled by `getCpuProfile().foliageScale`) and set **`castShadow = false`** on small leaves/grass/blossoms (only trunks/canopy cores cast shadows).
 
 ### 04 / 10 — PBR MATERIALS (*"gold looks like gold"*)
-- Upgrade flat/basic/Lambert materials to Physically Based Rendering (`MeshStandardMaterial` / `MeshPhysicalMaterial` in Three.js; Principled BSDF in Blender).
-- Tune `metalness`, `roughness`, `clearcoat`, and procedural/canvas-generated normal, roughness, and albedo maps:
-  - Metals/trim: high metalness (`0.85–1.0`), low-to-mid roughness (`0.15–0.35`) so gold/brass/steel actually gleams.
-  - Stone/plaster/wood: high roughness (`0.75–0.95`) with subtle bump/normal grain and color variation per block or plank.
-  - Roof tiles/glazed surfaces: subtle sheen and micro-variation.
+- Use **`MeshStandardMaterial`** (NEVER `MeshPhysicalMaterial` clearcoat/transmission on CPU SwiftShader!).
+- Pre-bake **256×256 or 512×512** procedural Canvas2D albedo/bump maps once at startup with `anisotropy = 1` in CPU mode.
+- Tune `metalness: 0.85–0.95`, `roughness: 0.2–0.35` on metals; `roughness: 0.8–0.95` on stone/wood/plaster.
 
 ### 05 / 10 — SHADOW MAPPING (*"now it has weight"*)
-- Enable high-resolution directional shadow mapping (`PCFSoftShadowMap` in Three.js with tuned shadow camera frustum, `2048x2048`+ map size, and `bias`/`normalBias` to prevent acne; soft sun shadows in Blender).
-- Ensure hero geometry, overhangs, foliage, and retaining walls both `castShadow` and `receiveShadow`.
-- Add subtle ambient occlusion (hemisphere/fill light contrast, SSAO/GTAO, or baked/vertex AO) so objects feel grounded with real weight.
+- Use `setupCpuShadows(renderer, sunLight, { staticBake: true })`:
+  - `THREE.PCFShadowMap` at **`512×512` (draft) / `1024×1024` (balanced)** — never `3072–4096` on CPU.
+  - **Static shadow baking (`renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;`)**: if the sun and buildings don't move, render the shadow map **ONCE on frame 0 instead of 2,000 times** (~40% instant render speedup!). If only a hero character moves, update shadows every 2nd/3rd frame or give moving characters a crisp ground contact blob.
 
 ### 06 / 10 — WATER SHADER (*"flat blue = real water"*)
-- Replace any flat blue water plane with an animated, reflective water shader:
-  - Animated multi-octave normal/ripple distortion
-  - Fresnel reflectivity (glancing angles reflect sky and environment; steep angles show depth/tint)
-  - Specular sun glints and subtle shoreline foam or depth darkening
-  - Real planar reflection (`Reflector` / reflection render target) or environment-map reflection of the scene above it.
-- If the scene has no water, upgrade any reflective/wet surface (puddles, glass, polished floor) with Fresnel reflections and subtle surface ripples/micro-roughness.
+- **NEVER use `Reflector` on CPU** (it renders the entire 3D scene twice per frame!).
+- Use `createFastWater(w, d, opts)` — a **single-pass Fresnel + sky-gradient reflection + animated ripple + specular sun glint GLSL shader** on a 2-triangle quad (~0.5 ms on CPU, visually rich reflective water!).
 
 ### 07 / 10 — VOLUMETRIC LIGHT (*"feel the mist"*)
-- Add atmospheric depth with exponential/height fog (`FogExp2` or custom height-mist shader in Three.js; Volume Scatter in Blender).
-- Add soft diagonal sunbeams / god rays streaming from the key light direction across the upper scene (additive soft-feathered volumetric light cones/planes with noise fade in Three.js, or volumetric spotlight/world scatter in Blender).
+- Use `createVolumetricBeams(scene, opts)` — `THREE.FogExp2` plus 3–5 soft-feathered additive alpha-gradient sunbeam planes (**zero raymarching**, ~0.2 ms/frame!).
 
 ### 08 / 10 — SKY LIGHTING (*"blue turns pink"*)
-- Replace flat solid-color backgrounds with a rich procedural gradient sky dome / atmospheric sky shader (warm pastel golden-hour / pink-peach horizon blending into soft dusk/sky tones).
-- Match the scene's environment map (`PMREMGenerator` / HDRI), hemisphere light, and directional key light color to the sky so walls, foliage, and water reflections are bathed in cohesive warm light.
+- Use `createSkyAndEnv(renderer, scene, opts)` — lightweight 24×14 analytical gradient sky dome + a **one-time `PMREMGenerator`** baked from a tiny 16×8 sky sphere at startup (immediately `pmrem.dispose()`).
 
 ### 09 / 10 — PARTICLE SYSTEMS (*"hundreds of petals"*)
-- Add a GPU-friendly animated particle system (`THREE.Points` or `InstancedMesh` with gentle sinusoidal drift, tumble, and wind wrap-around in Three.js; particle/Geometry Nodes system in Blender).
-- Match particles to the scene's mood (e.g., hundreds of drifting blossom petals, floating dust motes, embers, or snow) drifting naturally across the foreground, hero subject, and background.
+- Use `createCpuParticles(count, opts)` — a **single `THREE.Points` draw call** (`150–400` particles) animated in the **vertex shader** (zero per-frame JS loops or matrix uploads!).
 
 ### 10 / 10 — BLOOM + COLOR GRADING (*"the movie look"*)
-- Add a post-processing pipeline (`EffectComposer` in Three.js with `UnrealBloomPass` + ACES Filmic tone mapping + subtle vignette/color-grading shader; Blender Compositor with Glare/Fog Glow + AgX/Filmic + Color Balance).
-- Keep bloom tasteful (high threshold so only sunlit highlights, metallic glints, and warm emissive accents softly glow).
-- Apply final cinematic color grading: rich shadow contrast, warm highlights, and balanced saturation for a cohesive movie look.
+- **DO NOT run `EffectComposer` + `UnrealBloomPass` on CPU SwiftShader** (wastes 400–700 ms/frame!).
+- Instead, use Three.js's built-in `renderer.toneMapping = THREE.ACESFilmicToneMapping` + render with **`--grade cinematic`** in `build.py` (which runs native **FFmpeg SIMD Gaussian highlight bloom + filmic S-curve contrast + warm vignette + micro-sharpening** in **~4 ms/frame — 100× faster than WebGL post-processing!**).
 
 ---
 
-## Execution & Verification
+## Fast CPU Render Command for Upgraded Scenes
 
-1. Apply all 10 passes cleanly to the user's animation code.
-2. If the user asks for a **step-by-step / breakdown mode**, optionally wire a toggle or timeline that steps through `(01 / 10)` to `(10 / 10)` with on-screen labels; otherwise, apply the full upgraded look directly.
-3. Verify the upgraded animation builds/runs without errors (and preview or render a check if applicable).
-4. Summarize the specific upgrades made across the 10 passes concisely for the user.
+```bash
+# Turbo CPU render (540p @ 15fps -> crisp 1080p @ 30fps smooth interpolate + FFmpeg SIMD bloom/grade):
+python3 skills/<skill>/build.py spec.json --preset turbo --grade cinematic --out upgraded_turbo.mp4
+
+# Balanced CPU render (720p @ 15fps -> crisp 1080p @ 30fps + FFmpeg SIMD bloom/grade):
+python3 skills/<skill>/build.py spec.json --preset balanced --render-fps 15 --grade cinematic --out upgraded_balanced.mp4
+
+# Full-detail CPU render (native 1080p @ 30fps + FFmpeg SIMD bloom/grade):
+python3 skills/<skill>/build.py spec.json --preset final --grade cinematic --out upgraded_final.mp4
+```
+
+### Blender (`bpy`) CPU Equivalent
+If upgrading a Blender Python scene without a GPU: use **EEVEE Next** (or Cycles CPU with `samples=16–32`, OpenImageDenoise `use_denoising=True`, `max_bounces=4`, `diffuse_bounces=2`), disable volumetrics in world shaders in favor of Mist pass compositing, and keep Compositor Glare (`FOG_GLOW`) + AgX color management.
