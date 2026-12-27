@@ -1,0 +1,34 @@
+# Dependencies & generated runtime assets (installed by kit/setup.sh)
+kit/node_modules/
+kit/vendor/
+kit/fonts/
+kit/.venv/
+kit/models/
+kit/package-lock.json
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.tts_cache/
+
+# Rendered outputs & scratch artifacts
+*.mp4
+*.mov
+*.webm
+*.wav
+*.mp3
+*.m4a
+*_snaps/
+stills/
+seg/
+out/
+.verify_out/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.env
+.vscode/
+.idea/
